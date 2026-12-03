@@ -1,0 +1,6 @@
+{
+  "name": "Agua Cristalina",
+  "description": "Sistema administrativo integral de inventario comercial, ventas, control de domiciliarios, caja diaria y cierres para Agua Cristalina.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
