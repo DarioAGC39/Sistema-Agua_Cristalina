@@ -431,7 +431,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, businessDate
               onClick={() => onNavigate('inventory')}
               className="text-xs font-semibold text-sky-700 hover:text-sky-900 whitespace-nowrap"
             >
-              Gestionar
+              {isJefe ? 'Ver inventario' : 'Gestionar'}
             </button>
           </div>
 

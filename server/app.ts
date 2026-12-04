@@ -889,6 +889,12 @@ export function createApiApp() {
   });
 
   app.post('/api/v1/inventory/entries', requireAuth, requirePermission('register_inventory'), (req: AuthenticatedRequest, res) => {
+    if (req.user!.role === 'jefe') {
+      res.status(403).json({
+        error: 'El Jefe solo puede visualizar las entradas al área comercial; el registro lo realiza el Administrador de turno.',
+      });
+      return;
+    }
     const businessDate = String(req.body?.businessDate || getColombiaDate());
     const productCode = String(req.body?.productCode || '') as ProductCode;
     const quantity = toSafeInt(req.body?.quantity, 0);
@@ -951,7 +957,13 @@ export function createApiApp() {
   });
 
   app.post('/api/v1/inventory/physical-counts', requireAuth, (req: AuthenticatedRequest, res) => {
-    const canAdminInventory = req.user!.role === 'jefe' || req.user!.permissions.includes('register_inventory');
+    if (req.user!.role === 'jefe') {
+      res.status(403).json({
+        error: 'El Jefe solo visualiza el inventario y los conteos físicos; estos los realizan el Administrador y los empleados.',
+      });
+      return;
+    }
+    const canAdminInventory = req.user!.permissions.includes('register_inventory');
     const canParticipateCount = canAdminInventory || req.user!.permissions.includes('participate_physical_count');
     if (!canParticipateCount) {
       res.status(403).json({ error: 'Permiso insuficiente para registrar o participar en conteos físicos.' });

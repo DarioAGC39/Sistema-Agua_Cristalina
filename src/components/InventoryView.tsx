@@ -9,8 +9,9 @@ interface InventoryViewProps {
 }
 
 export const InventoryView: React.FC<InventoryViewProps> = ({ user, businessDate }) => {
+  const isJefe = user.role === 'jefe';
   const isOperario = user.role === 'operario';
-  const canAdminInventory = user.role === 'jefe' || user.permissions.includes('register_inventory');
+  const canAdminInventory = !isJefe && user.permissions.includes('register_inventory');
   const [data, setData] = useState<Awaited<ReturnType<typeof api.getInventoryOverview>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -276,6 +277,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ user, businessDate
             {savingEntry ? 'Guardando...' : 'Sumar al inventario disponible'}
           </button>
           </form>
+        ) : isJefe ? (
+          <div className="bg-[#E3F3FB] border border-[#9CD8F4] rounded-xl p-5 space-y-2 h-fit">
+            <h3 className="text-sm font-semibold text-[#1D2362]">Entradas al Área Comercial (Solo Consulta)</h3>
+            <p className="text-xs text-[#1D2362]/80 leading-relaxed">
+              El Jefe no registra entradas al área comercial porque no opera dentro de planta. Aquí puede visualizar todo lo que ingresa y lo que queda disponible para la venta.
+            </p>
+          </div>
         ) : (
           <div className="bg-[#E3F3FB] border border-[#9CD8F4] rounded-xl p-5 space-y-2 h-fit">
             <h3 className="text-sm font-semibold text-[#1D2362]">Entregas de Planta al Área Comercial</h3>
@@ -340,7 +348,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ user, businessDate
               Conteo Físico de Cierre (Administrador + Empleados)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Compare las existencias del sistema contra el conteo físico en planta. Si existe diferencia, revisen las cuentas juntos y documenten las observaciones. El sistema nunca corrige diferencias automáticamente.
+              {isJefe
+                ? 'Vista de consulta para el Jefe: los conteos físicos de inventario los realizan el Administrador y los empleados al cierre.'
+                : 'Compare las existencias del sistema contra el conteo físico en planta. Si existe diferencia, revisen las cuentas juntos y documenten las observaciones. El sistema nunca corrige diferencias automáticamente.'}
             </p>
           </div>
         </div>
@@ -355,6 +365,67 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ user, businessDate
             };
             const liveDiff = Number(inp.physicalStock || 0) - p.currentStock;
             const isConfirmed = existing?.status === 'confirmado';
+
+            if (isJefe) {
+              const recordedDiff = existing ? existing.difference : 0;
+              return (
+                <div key={p.code} className="py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+                  <div className="lg:col-span-3">
+                    <div className="text-sm font-semibold text-slate-900">{p.name}</div>
+                    <div className="mt-1 text-xs text-slate-600 tabular-nums">
+                      Sistema: <strong>{p.currentStock}</strong> · Diferencia:{' '}
+                      <strong className={!existing ? 'text-slate-400' : recordedDiff === 0 ? 'text-emerald-700' : 'text-red-700'}>
+                        {!existing ? '—' : recordedDiff > 0 ? `+${recordedDiff}` : recordedDiff}
+                      </strong>
+                    </div>
+                    <div className="mt-1 text-xs">
+                      {isConfirmed ? (
+                        <span className="text-emerald-700 font-medium inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Confirmado por {existing?.confirmedByName}
+                        </span>
+                      ) : existing ? (
+                        <span className="text-amber-700 font-medium">En revisión</span>
+                      ) : (
+                        <span className="text-slate-400">Pendiente de conteo</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="lg:col-span-2 text-xs">
+                    <div className="text-slate-500">Conteo físico</div>
+                    <div className="mt-0.5 text-sm font-semibold text-slate-900 tabular-nums">
+                      {existing ? existing.physicalStock : 'Pendiente'}
+                    </div>
+                  </div>
+
+                  <div className="lg:col-span-3 text-xs">
+                    <div className="text-slate-500">Empleados participantes</div>
+                    <div className="mt-0.5 text-slate-800">{existing?.employeesParticipating || '—'}</div>
+                  </div>
+
+                  <div className="lg:col-span-2 text-xs">
+                    <div className="text-slate-500">Observaciones</div>
+                    <div className="mt-0.5 text-slate-700">{existing?.observations || '—'}</div>
+                  </div>
+
+                  <div className="lg:col-span-2 flex justify-end">
+                    {existing && existing.difference !== 0 && !data.dayClosed && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdjustCode(p.code);
+                          setAdjustStock(String(existing.physicalStock));
+                        }}
+                        className="px-2.5 py-1.5 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 flex items-center gap-1"
+                      >
+                        <ShieldAlert className="w-3.5 h-3.5" />
+                        Ajuste Jefe
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            }
 
             return (
               <div key={p.code} className="py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
@@ -449,19 +520,6 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ user, businessDate
                       className="px-3 py-2 text-xs font-medium text-white bg-sky-600 hover:bg-sky-700 rounded-lg disabled:opacity-50"
                     >
                       Confirmar
-                    </button>
-                  )}
-                  {user.role === 'jefe' && liveDiff !== 0 && !data.dayClosed && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAdjustCode(p.code);
-                        setAdjustStock(inp.physicalStock);
-                      }}
-                      className="px-2.5 py-1.5 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 flex items-center gap-1"
-                    >
-                      <ShieldAlert className="w-3.5 h-3.5" />
-                      Ajuste Jefe
                     </button>
                   )}
                 </div>
