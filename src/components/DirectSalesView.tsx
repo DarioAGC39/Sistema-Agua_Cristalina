@@ -1,14 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, Calculator, CheckCircle2 } from 'lucide-react';
 import { api } from '../lib/api';
-import type { DirectSale, Product, ProductCode } from '../types';
+import type { AuthUser, DirectSale, Product, ProductCode } from '../types';
 import { formatCOP } from '../types';
 
 interface DirectSalesViewProps {
+  user: AuthUser;
   businessDate: string;
 }
 
-export const DirectSalesView: React.FC<DirectSalesViewProps> = ({ businessDate }) => {
+export const DirectSalesView: React.FC<DirectSalesViewProps> = ({ user, businessDate }) => {
+  const isJefe = user.role === 'jefe';
   const [products, setProducts] = useState<Product[]>([]);
   const [sales, setSales] = useState<DirectSale[]>([]);
   const [dayClosed, setDayClosed] = useState(false);
@@ -119,6 +121,38 @@ export const DirectSalesView: React.FC<DirectSalesViewProps> = ({ businessDate }
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {isJefe ? (
+          <div className="lg:col-span-5 bg-[#E3F3FB] border border-[#9CD8F4] rounded-xl p-5 sm:p-6 space-y-4 h-fit">
+            <div className="border-b border-[#9CD8F4] pb-3">
+              <h2 className="text-lg font-semibold text-[#1D2362]">Ventas Directas (Solo Consulta)</h2>
+              <p className="text-xs text-[#1D2362]/80 mt-1 leading-relaxed">
+                El Jefe no registra ventas directas porque no opera en mostrador ni dentro de la planta. Aquí puede visualizar todas las ventas registradas por el Administrador y las tarifas vigentes.
+              </p>
+            </div>
+            <div className="space-y-2 text-xs text-[#1D2362] bg-white border border-[#9CD8F4] rounded-lg p-4 tabular-nums">
+              <div className="flex justify-between">
+                <span className="text-slate-600">Botellón intercambio:</span>
+                <strong>{formatCOP(botWaterPrice)}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600">Botellón nuevo (agua + envase):</span>
+                <strong>{formatCOP(botWaterPrice + botContainerPrice)}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600">Bolsa de hielo 3 kg:</span>
+                <strong>{formatCOP(hieloPrice)}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600">Paca de agua (24 uds):</span>
+                <strong>{pacaPrice === null ? 'Pendiente' : formatCOP(pacaPrice)}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600">Bolsa de agua 6 litros:</span>
+                <strong>{formatCOP(bolsa6lPrice)}</strong>
+              </div>
+            </div>
+          </div>
+        ) : (
         <form onSubmit={handleSubmit} className="lg:col-span-7 bg-white border border-sky-200 rounded-xl p-5 sm:p-6 space-y-5">
           <div className="border-b border-slate-100 pb-3">
             <h2 className="text-lg font-semibold text-slate-900">Registro de Ventas Directas del Administrador</h2>
@@ -288,9 +322,10 @@ export const DirectSalesView: React.FC<DirectSalesViewProps> = ({ businessDate }
             </button>
           </div>
         </form>
+        )}
 
         {/* Sales history for the day */}
-        <div className="lg:col-span-5 bg-white border border-sky-200 rounded-xl overflow-hidden flex flex-col">
+        <div className={`${isJefe ? 'lg:col-span-7' : 'lg:col-span-5'} bg-white border border-sky-200 rounded-xl overflow-hidden flex flex-col`}>
           <div className="flex items-center justify-between px-5 py-4 bg-gradient-to-r from-[#0088C7] to-[#2BB0E8] text-white">
             <div>
               <h3 className="text-base font-semibold text-white">Ventas Directas del Día</h3>

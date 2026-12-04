@@ -509,6 +509,14 @@ export const FinancePayrollView: React.FC<FinancePayrollViewProps> = ({ user, bu
       {/* ANTICIPOS */}
       {tab === 'anticipos' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {isJefe ? (
+            <div className="lg:col-span-4 bg-[#E3F3FB] border border-[#9CD8F4] rounded-xl p-5 space-y-2 h-fit">
+              <h3 className="text-sm font-semibold text-[#1D2362]">Anticipos de Empleados (Aprobación Jefe)</h3>
+              <p className="text-xs text-[#1D2362]/80 leading-relaxed">
+                El Administrador registra los anticipos entregados desde planta o caja diaria. El Jefe revisa el historial y confirma cada anticipo para descontarlo en nómina.
+              </p>
+            </div>
+          ) : (
           <form onSubmit={handleAdvance} className="lg:col-span-4 bg-white border border-[#9CD8F4] rounded-xl p-5 space-y-4 h-fit shadow-sm">
             <div className="flex items-center gap-2 pb-2 border-b border-[#DDF1FA]">
               <Banknote className="w-4 h-4 text-[#0095D9]" />
@@ -569,6 +577,7 @@ export const FinancePayrollView: React.FC<FinancePayrollViewProps> = ({ user, bu
               Registrar anticipo
             </button>
           </form>
+          )}
 
           <div className="lg:col-span-8 bg-white border border-[#9CD8F4] rounded-xl p-5 shadow-sm">
             <h3 className="text-base font-semibold text-[#1D2362] mb-3">Historial de Anticipos</h3>

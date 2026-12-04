@@ -11,12 +11,13 @@ import { Layout, type NavSection } from './components/Layout';
 import { MaterialsView } from './components/MaterialsView';
 import { PricesView } from './components/PricesView';
 import { ReportsAuditView } from './components/ReportsAuditView';
-import { api, setAuthToken } from './lib/api';
+import { api, getAuthToken, setAuthToken } from './lib/api';
 import type { AuthUser } from './types';
 
 export default function App() {
   const [statusLoading, setStatusLoading] = useState(true);
   const [initialized, setInitialized] = useState(false);
+  const [ephemeralDb, setEphemeralDb] = useState(false);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [colombiaDate, setColombiaDate] = useState('');
   const [businessDate, setBusinessDate] = useState('');
@@ -24,15 +25,30 @@ export default function App() {
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
 
   useEffect(() => {
-    api
-      .getAuthStatus()
-      .then((res) => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await api.getAuthStatus();
+        if (!active) return;
         setInitialized(res.initialized);
+        setEphemeralDb(Boolean(res.ephemeralDb));
         setConnectionError(null);
         setColombiaDate(res.colombiaDate);
         setBusinessDate(res.colombiaDate);
-      })
-      .catch((err) => {
+
+        if (res.initialized && getAuthToken()) {
+          try {
+            const meRes = await api.me();
+            if (!active) return;
+            setUser(meRes.user);
+          } catch {
+            setAuthToken(null);
+          }
+        } else if (!res.initialized) {
+          setAuthToken(null);
+        }
+      } catch (err) {
+        if (!active) return;
         const fallbackDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(new Date());
         setColombiaDate(fallbackDate);
         setBusinessDate(fallbackDate);
@@ -41,8 +57,13 @@ export default function App() {
             ? `No se pudo conectar con la API del servidor: ${err.message}`
             : 'No se pudo conectar con la API del servidor.'
         );
-      })
-      .finally(() => setStatusLoading(false));
+      } finally {
+        if (active) setStatusLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleLogout = () => {
@@ -63,6 +84,7 @@ export default function App() {
     return (
       <AuthGate
         initialized={initialized}
+        ephemeralDb={ephemeralDb}
         colombiaDate={colombiaDate}
         connectionError={connectionError}
         onAuthenticated={(u) => {
@@ -95,12 +117,12 @@ export default function App() {
         <DashboardView user={user} businessDate={businessDate} onNavigate={setActiveSection} />
       )}
       {safeSection === 'inventory' && <InventoryView user={user} businessDate={businessDate} />}
-      {safeSection === 'sales' && <DirectSalesView businessDate={businessDate} />}
-      {safeSection === 'deliveries' && <DeliveriesView businessDate={businessDate} />}
+      {safeSection === 'sales' && <DirectSalesView user={user} businessDate={businessDate} />}
+      {safeSection === 'deliveries' && <DeliveriesView user={user} businessDate={businessDate} />}
       {safeSection === 'closing' && <DailyClosingView user={user} businessDate={businessDate} />}
       {safeSection === 'prices' && user.role === 'jefe' && <PricesView businessDate={businessDate} />}
       {safeSection === 'materials' && <MaterialsView user={user} businessDate={businessDate} />}
-      {safeSection === 'cash' && <CashRegisterView businessDate={businessDate} />}
+      {safeSection === 'cash' && <CashRegisterView user={user} businessDate={businessDate} />}
       {safeSection === 'finance' && <FinancePayrollView user={user} businessDate={businessDate} />}
       {safeSection === 'reports' && <ReportsAuditView user={user} businessDate={businessDate} />}
     </Layout>

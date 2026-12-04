@@ -1,14 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Plus, RotateCcw, Truck, UserPlus } from 'lucide-react';
 import { api } from '../lib/api';
-import type { DeliveryDispatch, Driver, DriverSettlementSummary } from '../types';
+import type { AuthUser, DeliveryDispatch, Driver, DriverSettlementSummary } from '../types';
 import { formatCOP } from '../types';
 
 interface DeliveriesViewProps {
+  user: AuthUser;
   businessDate: string;
 }
 
-export const DeliveriesView: React.FC<DeliveriesViewProps> = ({ businessDate }) => {
+export const DeliveriesView: React.FC<DeliveriesViewProps> = ({ user, businessDate }) => {
+  const isJefe = user.role === 'jefe';
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [dispatches, setDispatches] = useState<DeliveryDispatch[]>([]);
   const [settlements, setSettlements] = useState<DriverSettlementSummary[]>([]);
@@ -265,6 +267,14 @@ export const DeliveriesView: React.FC<DeliveriesViewProps> = ({ businessDate }) 
       {/* TAB 1: SALIDAS Y RETORNOS */}
       {tab === 'viajes' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {isJefe ? (
+            <div className="lg:col-span-4 bg-[#E3F3FB] border border-[#9CD8F4] rounded-xl p-5 space-y-2 h-fit">
+              <h3 className="text-sm font-semibold text-[#1D2362]">Salidas y Retornos (Solo Consulta)</h3>
+              <p className="text-xs text-[#1D2362]/80 leading-relaxed">
+                El Jefe visualiza las salidas, retornos y ventas de los domiciliarios; el despacho físico y la recepción de envases y dinero los registra el Administrador de turno.
+              </p>
+            </div>
+          ) : (
           <form onSubmit={handleDispatch} className="lg:col-span-4 bg-white border border-[#9CD8F4] rounded-xl p-5 space-y-4 h-fit shadow-sm">
             <div className="flex items-center gap-2 pb-2 border-b border-[#DDF1FA]">
               <Truck className="w-4 h-4 text-[#0095D9]" />
@@ -368,10 +378,11 @@ export const DeliveriesView: React.FC<DeliveriesViewProps> = ({ businessDate }) 
               Registrar salida
             </button>
           </form>
+          )}
 
           <div className="lg:col-span-8 space-y-4">
             {/* Return registration inline panel */}
-            {returningDispatch && (
+            {!isJefe && returningDispatch && (
               <form onSubmit={handleReturnSubmit} className="bg-[#E3F3FB] border border-[#8CD6F4] rounded-xl p-5 space-y-4 shadow-sm">
                 <div className="flex items-center justify-between">
                   <div>
@@ -508,7 +519,7 @@ export const DeliveriesView: React.FC<DeliveriesViewProps> = ({ businessDate }) 
                         )}
                       </div>
 
-                      {!d.returnRecord && !dayClosed && (
+                      {!isJefe && !d.returnRecord && !dayClosed && (
                         <button
                           onClick={() => openReturnForm(d)}
                           className="px-3.5 py-2 text-xs font-semibold text-[#1D2362] bg-[#CBEBFB] border border-[#8CD6F4] rounded-lg hover:bg-[#B4E2F9] flex items-center gap-1.5 shrink-0 whitespace-nowrap"
@@ -590,7 +601,23 @@ export const DeliveriesView: React.FC<DeliveriesViewProps> = ({ businessDate }) 
                   </div>
                 </div>
 
-                {s.tripsCount > 0 && (
+                {s.tripsCount > 0 && isJefe && (
+                  <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs tabular-nums">
+                    <div className="text-slate-600">
+                      Efectivo entregado por domiciliario:{' '}
+                      <strong className="text-slate-900">{formatCOP(s.cashDelivered)}</strong>
+                      {s.notes ? ` · ${s.notes}` : ''}
+                    </div>
+                    <div className="text-slate-600">
+                      Saldo pendiente:{' '}
+                      <strong className={s.pendingDifference === 0 ? 'text-emerald-700' : 'text-amber-700'}>
+                        {formatCOP(s.pendingDifference)}
+                      </strong>
+                    </div>
+                  </div>
+                )}
+
+                {s.tripsCount > 0 && !isJefe && (
                   <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-medium text-slate-600 mb-1">Alquiler moto (COP)</label>

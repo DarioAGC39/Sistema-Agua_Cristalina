@@ -1,11 +1,61 @@
-import Database from 'better-sqlite3';
+import { createClient, type Client, type InValue } from '@libsql/client';
 import os from 'os';
 import path from 'path';
 import type { Product, ProductCode } from '../src/types.js';
-import { ROLE_DEFAULT_PERMISSIONS } from '../src/types.js';
-import { hashPassword } from './auth.js';
 
-let dbInstance: Database.Database | null = null;
+export interface DbExecResult {
+  lastInsertRowid: number;
+  changes: number;
+}
+
+export interface DbExecutor {
+  get<T = Record<string, unknown>>(sql: string, ...args: unknown[]): Promise<T | undefined>;
+  all<T = Record<string, unknown>>(sql: string, ...args: unknown[]): Promise<T[]>;
+  run(sql: string, ...args: unknown[]): Promise<DbExecResult>;
+  exec(sql: string): Promise<void>;
+}
+
+export interface AppDb extends DbExecutor {
+  transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T>;
+}
+
+let dbPromise: Promise<AppDb> | null = null;
+
+function toArgs(args: unknown[]): InValue[] {
+  return args.map((v) => {
+    if (v === undefined || v === null) return null;
+    if (typeof v === 'boolean') return v ? 1 : 0;
+    if (typeof v === 'bigint') return Number(v);
+    return v as InValue;
+  });
+}
+
+function wrapExecutor(target: Pick<Client, 'execute' | 'executeMultiple'>): DbExecutor {
+  return {
+    async get<T = Record<string, unknown>>(sql: string, ...args: unknown[]): Promise<T | undefined> {
+      const res = await target.execute({ sql, args: toArgs(args) });
+      return res.rows[0] as unknown as T | undefined;
+    },
+    async all<T = Record<string, unknown>>(sql: string, ...args: unknown[]): Promise<T[]> {
+      const res = await target.execute({ sql, args: toArgs(args) });
+      return res.rows as unknown as T[];
+    },
+    async run(sql: string, ...args: unknown[]): Promise<DbExecResult> {
+      const res = await target.execute({ sql, args: toArgs(args) });
+      return {
+        lastInsertRowid: Number(res.lastInsertRowid ?? 0),
+        changes: res.rowsAffected,
+      };
+    },
+    async exec(sql: string): Promise<void> {
+      await target.executeMultiple(sql);
+    },
+  };
+}
+
+export function isEphemeralVercelDb(): boolean {
+  return Boolean(process.env.VERCEL && !process.env.TURSO_DATABASE_URL && !process.env.DB_PATH);
+}
 
 export function getColombiaDate(date: Date = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', {
@@ -40,26 +90,67 @@ export function getPreviousColombiaDate(dateStr: string): string {
   return utc.toISOString().slice(0, 10);
 }
 
-export function getDb(): Database.Database {
-  if (dbInstance) return dbInstance;
+export function getDb(): Promise<AppDb> {
+  if (dbPromise) return dbPromise;
 
-  const defaultDbPath = process.env.VERCEL
-    ? path.join(os.tmpdir(), 'agua_cristalina.db')
-    : path.resolve(process.cwd(), 'agua_cristalina.db');
-  const dbPath = process.env.DB_PATH || defaultDbPath;
-  const db = new Database(dbPath);
-  db.pragma(process.env.VERCEL ? 'journal_mode = DELETE' : 'journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
+  dbPromise = (async () => {
+    const tursoUrl = process.env.TURSO_DATABASE_URL?.trim();
+    const tursoAuthToken = process.env.TURSO_AUTH_TOKEN?.trim();
 
-  initializeSchema(db);
-  seedCoreCatalog(db);
+    let client: Client;
+    if (tursoUrl) {
+      client = createClient({
+        url: tursoUrl,
+        authToken: tursoAuthToken || undefined,
+      });
+    } else {
+      const defaultDbPath = process.env.VERCEL
+        ? path.join(os.tmpdir(), 'agua_cristalina.db')
+        : path.resolve(process.cwd(), 'agua_cristalina.db');
+      const dbPath = process.env.DB_PATH || defaultDbPath;
+      client = createClient({
+        url: `file:${dbPath}`,
+      });
+    }
 
-  dbInstance = db;
-  return db;
+    const baseExec = wrapExecutor(client);
+    const db: AppDb = {
+      ...baseExec,
+      async transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
+        const tx = await client.transaction('write');
+        try {
+          const result = await fn(wrapExecutor(tx));
+          await tx.commit();
+          return result;
+        } catch (err) {
+          try {
+            await tx.rollback();
+          } catch {
+            // ignore rollback failure if already closed
+          }
+          throw err;
+        }
+      },
+    };
+
+    if (!tursoUrl) {
+      await db.exec(process.env.VERCEL ? 'PRAGMA journal_mode = DELETE;' : 'PRAGMA journal_mode = WAL;');
+    }
+    await db.exec('PRAGMA foreign_keys = ON;');
+
+    await initializeSchema(db);
+    await seedCoreCatalog(db);
+    return db;
+  })().catch((err) => {
+    dbPromise = null;
+    throw err;
+  });
+
+  return dbPromise;
 }
 
-function initializeSchema(db: Database.Database) {
-  db.exec(`
+async function initializeSchema(db: AppDb) {
+  await db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT NOT NULL UNIQUE,
@@ -423,13 +514,13 @@ function initializeSchema(db: Database.Database) {
   `);
 
   // Safe idempotent migration if existing SQLite users table lacks 'operario' role in CHECK constraint
-  const usersTableSql = db
-    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'")
-    .get() as { sql: string } | undefined;
+  const usersTableSql = await db.get<{ sql: string }>(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'"
+  );
   if (usersTableSql && !usersTableSql.sql.includes("'operario'")) {
-    db.pragma('foreign_keys = OFF');
-    db.transaction(() => {
-      db.exec(`
+    await db.exec('PRAGMA foreign_keys = OFF;');
+    await db.transaction(async (tx) => {
+      await tx.exec(`
         CREATE TABLE users_new (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           username TEXT NOT NULL UNIQUE,
@@ -446,27 +537,29 @@ function initializeSchema(db: Database.Database) {
         DROP TABLE users;
         ALTER TABLE users_new RENAME TO users;
       `);
-    })();
-    db.pragma('foreign_keys = ON');
+    });
+    await db.exec('PRAGMA foreign_keys = ON;');
   }
 
   // Safe idempotent migration for employees.linked_user_id
-  const empCols = db.prepare('PRAGMA table_info(employees)').all() as Array<{ name: string }>;
+  const empCols = await db.all<{ name: string }>('PRAGMA table_info(employees)');
   if (!empCols.some((c) => c.name === 'linked_user_id')) {
-    db.exec('ALTER TABLE employees ADD COLUMN linked_user_id INTEGER;');
+    await db.exec('ALTER TABLE employees ADD COLUMN linked_user_id INTEGER;');
   }
 }
 
-function seedCoreCatalog(db: Database.Database) {
+async function seedCoreCatalog(db: AppDb) {
   const now = getColombiaTimestamp();
 
-  const existingProducts = (db.prepare('SELECT COUNT(*) as c FROM products').get() as { c: number }).c;
+  const existingRow = await db.get<{ c: number }>('SELECT COUNT(*) as c FROM products');
+  const existingProducts = Number(existingRow?.c ?? 0);
   if (existingProducts === 0) {
-    const insertProd = db.prepare(`
+    const insertSql = `
       INSERT INTO products (code, name, description, unit_label, has_commercial_inventory, public_price, preferential_price, container_price, current_stock, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    insertProd.run(
+    `;
+    await db.run(
+      insertSql,
       'botellon_agua',
       'Botellón de Agua Potable',
       'Botellón por intercambio (vacío por lleno) o venta de envase nuevo separado del agua. Sin conteo diario obligatorio.',
@@ -478,7 +571,8 @@ function seedCoreCatalog(db: Database.Database) {
       0,
       now
     );
-    insertProd.run(
+    await db.run(
+      insertSql,
       'hielo_3kg',
       'Bolsa de Hielo 3 kg',
       'Bolsa individual con hielo en cubitos de 3 kilogramos.',
@@ -490,7 +584,8 @@ function seedCoreCatalog(db: Database.Database) {
       0,
       now
     );
-    insertProd.run(
+    await db.run(
+      insertSql,
       'paca_24',
       'Paca de Agua (24 bolsitas)',
       'Paca completa de 24 bolsitas pequeñas. Precio público configurable (pendiente de establecer por el Jefe).',
@@ -502,7 +597,8 @@ function seedCoreCatalog(db: Database.Database) {
       0,
       now
     );
-    insertProd.run(
+    await db.run(
+      insertSql,
       'bolsa_6l',
       'Bolsa de Agua 6 Litros',
       'Bolsa de agua potable de 6 litros.',
@@ -516,32 +612,26 @@ function seedCoreCatalog(db: Database.Database) {
     );
   }
 
-  const insertConfig = db.prepare(`
-    INSERT OR IGNORE INTO app_config (key, value, updated_at) VALUES (?, ?, ?)
-  `);
-  insertConfig.run('moto_rental_rate', '3000', now);
-  insertConfig.run('cash_base_amount', '50000', now);
+  const configSql = `INSERT OR IGNORE INTO app_config (key, value, updated_at) VALUES (?, ?, ?)`;
+  await db.run(configSql, 'moto_rental_rate', '3000', now);
+  await db.run(configSql, 'cash_base_amount', '50000', now);
 
-  const insertChem = db.prepare(`
+  const chemSql = `
     INSERT OR IGNORE INTO chemical_statuses (code, name, status, updated_by_name, notes, updated_at)
     VALUES (?, ?, 'disponible', 'Sistema', 'Estado inicial de planta', ?)
-  `);
-  insertChem.run('polimero', 'Polímero', now);
-  insertChem.run('sulfato_aluminio', 'Sulfato de aluminio', now);
-  insertChem.run('dioxido_cloro', 'Dióxido de cloro', now);
+  `;
+  await db.run(chemSql, 'polimero', 'Polímero', now);
+  await db.run(chemSql, 'sulfato_aluminio', 'Sulfato de aluminio', now);
+  await db.run(chemSql, 'dioxido_cloro', 'Dióxido de cloro', now);
 }
 
-export function getAppConfigValue(db: Database.Database, key: string, fallback: string): string {
-  const row = db.prepare('SELECT value FROM app_config WHERE key = ?').get(key) as { value: string } | undefined;
+export async function getAppConfigValue(db: DbExecutor, key: string, fallback: string): Promise<string> {
+  const row = await db.get<{ value: string }>('SELECT value FROM app_config WHERE key = ?', key);
   return row ? row.value : fallback;
 }
 
-export function getEffectiveProductsForDate(db: Database.Database, targetDate: string): Product[] {
-  const rows = db
-    .prepare(
-      'SELECT code, name, description, unit_label, has_commercial_inventory, public_price, preferential_price, container_price, current_stock FROM products ORDER BY CASE code WHEN \'botellon_agua\' THEN 1 WHEN \'hielo_3kg\' THEN 2 WHEN \'paca_24\' THEN 3 ELSE 4 END'
-    )
-    .all() as Array<{
+export async function getEffectiveProductsForDate(db: DbExecutor, targetDate: string): Promise<Product[]> {
+  const rows = await db.all<{
     code: ProductCode;
     name: string;
     description: string;
@@ -551,36 +641,38 @@ export function getEffectiveProductsForDate(db: Database.Database, targetDate: s
     preferential_price: number | null;
     container_price: number | null;
     current_stock: number;
-  }>;
+  }>(
+    "SELECT code, name, description, unit_label, has_commercial_inventory, public_price, preferential_price, container_price, current_stock FROM products ORDER BY CASE code WHEN 'botellon_agua' THEN 1 WHEN 'hielo_3kg' THEN 2 WHEN 'paca_24' THEN 3 ELSE 4 END"
+  );
 
-  // Apply any scheduled price_history entries whose effective_from <= targetDate
-  return rows.map((p) => {
+  const result: Product[] = [];
+  for (const p of rows) {
     let publicPrice = p.public_price;
     let preferentialPrice = p.preferential_price;
     let containerPrice = p.container_price;
 
-    const latestPublic = db
-      .prepare(
-        'SELECT new_price FROM price_history WHERE product_code = ? AND price_type = \'public\' AND effective_from <= ? ORDER BY effective_from DESC, id DESC LIMIT 1'
-      )
-      .get(p.code, targetDate) as { new_price: number | null } | undefined;
+    const latestPublic = await db.get<{ new_price: number | null }>(
+      "SELECT new_price FROM price_history WHERE product_code = ? AND price_type = 'public' AND effective_from <= ? ORDER BY effective_from DESC, id DESC LIMIT 1",
+      p.code,
+      targetDate
+    );
     if (latestPublic) publicPrice = latestPublic.new_price;
 
-    const latestPref = db
-      .prepare(
-        'SELECT new_price FROM price_history WHERE product_code = ? AND price_type = \'preferential\' AND effective_from <= ? ORDER BY effective_from DESC, id DESC LIMIT 1'
-      )
-      .get(p.code, targetDate) as { new_price: number | null } | undefined;
+    const latestPref = await db.get<{ new_price: number | null }>(
+      "SELECT new_price FROM price_history WHERE product_code = ? AND price_type = 'preferential' AND effective_from <= ? ORDER BY effective_from DESC, id DESC LIMIT 1",
+      p.code,
+      targetDate
+    );
     if (latestPref) preferentialPrice = latestPref.new_price;
 
-    const latestContainer = db
-      .prepare(
-        'SELECT new_price FROM price_history WHERE product_code = ? AND price_type = \'container\' AND effective_from <= ? ORDER BY effective_from DESC, id DESC LIMIT 1'
-      )
-      .get(p.code, targetDate) as { new_price: number | null } | undefined;
+    const latestContainer = await db.get<{ new_price: number | null }>(
+      "SELECT new_price FROM price_history WHERE product_code = ? AND price_type = 'container' AND effective_from <= ? ORDER BY effective_from DESC, id DESC LIMIT 1",
+      p.code,
+      targetDate
+    );
     if (latestContainer) containerPrice = latestContainer.new_price;
 
-    return {
+    result.push({
       code: p.code,
       name: p.name,
       description: p.description,
@@ -590,22 +682,22 @@ export function getEffectiveProductsForDate(db: Database.Database, targetDate: s
       preferentialPrice,
       containerPrice,
       currentStock: p.current_stock,
-    };
-  });
+    });
+  }
+  return result;
 }
 
-export function getEffectiveMotoRentalRate(db: Database.Database, targetDate: string): number {
-  const latest = db
-    .prepare(
-      'SELECT new_price FROM price_history WHERE product_code = \'moto_rental\' AND price_type = \'moto_rental\' AND effective_from <= ? ORDER BY effective_from DESC, id DESC LIMIT 1'
-    )
-    .get(targetDate) as { new_price: number | null } | undefined;
+export async function getEffectiveMotoRentalRate(db: DbExecutor, targetDate: string): Promise<number> {
+  const latest = await db.get<{ new_price: number | null }>(
+    "SELECT new_price FROM price_history WHERE product_code = 'moto_rental' AND price_type = 'moto_rental' AND effective_from <= ? ORDER BY effective_from DESC, id DESC LIMIT 1",
+    targetDate
+  );
   if (latest && latest.new_price !== null) return latest.new_price;
-  return Number(getAppConfigValue(db, 'moto_rental_rate', '3000')) || 3000;
+  return Number(await getAppConfigValue(db, 'moto_rental_rate', '3000')) || 3000;
 }
 
-export function logActivity(
-  db: Database.Database,
+export async function logActivity(
+  db: DbExecutor,
   params: {
     userId: number | null;
     userName: string;
@@ -617,11 +709,10 @@ export function logActivity(
     amountCop?: number | null;
     businessDate: string;
   }
-) {
-  db.prepare(
+): Promise<void> {
+  await db.run(
     `INSERT INTO activity_logs (user_id, user_name, user_role, action_type, entity_type, entity_id, summary, amount_cop, business_date, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     params.userId,
     params.userName,
     params.userRole,
@@ -633,188 +724,4 @@ export function logActivity(
     params.businessDate,
     getColombiaTimestamp()
   );
-}
-
-export function seedDemoOperations(
-  db: Database.Database,
-  jefeUserId: number,
-  jefeName: string,
-  demoAdminPassword: string
-) {
-  const today = getColombiaDate();
-  const yesterday = getPreviousColombiaDate(today);
-  const now = getColombiaTimestamp();
-
-  // Create demo week & Sunday administrators with user-supplied password (no hardcoded secret)
-  const adminHash = hashPassword(demoAdminPassword);
-  const insertUser = db.prepare(`
-    INSERT INTO users (username, full_name, password_hash, role, permissions_json, active, is_demo, created_at)
-    VALUES (?, ?, ?, ?, ?, 1, 1, ?)
-  `);
-  const adminWeekRes = insertUser.run(
-    'admin_semana',
-    'Carlos Méndez [DEMO]',
-    adminHash,
-    'admin_semana',
-    JSON.stringify(ROLE_DEFAULT_PERMISSIONS.admin_semana),
-    now
-  );
-  const adminWeekId = Number(adminWeekRes.lastInsertRowid);
-
-  insertUser.run(
-    'admin_domingo',
-    'Laura Gómez [DEMO]',
-    adminHash,
-    'admin_domingo',
-    JSON.stringify(ROLE_DEFAULT_PERMISSIONS.admin_domingo),
-    now
-  );
-
-  const operarioRes = insertUser.run(
-    'operario_planta',
-    'Mateo Silva [DEMO]',
-    adminHash,
-    'operario',
-    JSON.stringify(ROLE_DEFAULT_PERMISSIONS.operario),
-    now
-  );
-  const operarioUserId = Number(operarioRes.lastInsertRowid);
-
-  // Demo drivers
-  const insertDriver = db.prepare(`
-    INSERT INTO drivers (full_name, document_number, phone, vehicle_plate, moto_rental_rate, active, is_demo, created_at)
-    VALUES (?, ?, ?, ?, ?, 1, 1, ?)
-  `);
-  const d1 = Number(
-    insertDriver.run('Andrés Felipe Rojas [DEMO]', '1088234510', '3104558899', 'KLT-45D', null, now).lastInsertRowid
-  );
-  const d2 = Number(
-    insertDriver.run('Jhonathan Vargas [DEMO]', '1088991234', '3207781122', 'MNP-82E', null, now).lastInsertRowid
-  );
-
-  // Demo plant employees
-  const insertEmp = db.prepare(`
-    INSERT INTO employees (full_name, document_number, position, monthly_salary, linked_user_id, active, is_demo, created_at)
-    VALUES (?, ?, ?, ?, ?, 1, 1, ?)
-  `);
-  const emp1 = Number(insertEmp.run('Mateo Silva [DEMO]', '1087654321', 'Operario de llenado', 1450000, operarioUserId, now).lastInsertRowid);
-  insertEmp.run('Sofía Morales [DEMO]', '1087112233', 'Operaria de empaque y hielo', 1450000, null, now);
-
-  // Demo supply request from plant operario
-  db.prepare(
-    `INSERT INTO supply_requests (business_date, category, item_name, quantity_note, urgency, status, requested_by, requested_by_name, notes, created_at, updated_at)
-     VALUES (?, 'empaque', 'Paquetes de bolsas para hielo de 3 kg', '5 paquetes', 'normal', 'solicitado_operario', ?, 'Mateo Silva [DEMO]', '[DEMO] Queda stock para 2 días en planta', ?, ?)`
-  ).run(today, operarioUserId, now, now);
-
-  // Set initial continuous commercial inventory from yesterday's closed shift
-  // Yesterday: Hielo 3kg -> 25 final, Pacas -> 18 final, Bolsas 6L -> 40 final
-  const setStock = db.prepare('UPDATE products SET current_stock = ?, updated_at = ? WHERE code = ?');
-  setStock.run(25, now, 'hielo_3kg');
-  setStock.run(18, now, 'paca_24');
-  setStock.run(40, now, 'bolsa_6l');
-
-  // Yesterday's closed inventory entries & movements for continuity proof
-  const insertEntry = db.prepare(`
-    INSERT INTO inventory_entries (business_date, product_code, quantity, balance_before, balance_after, delivered_by_note, recorded_by, recorded_by_name, notes, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  const insertMove = db.prepare(`
-    INSERT INTO inventory_movements (business_date, product_code, movement_type, quantity_delta, balance_before, balance_after, reference_type, reference_id, user_id, user_name, notes, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const e1 = Number(insertEntry.run(yesterday, 'hielo_3kg', 25, 0, 25, 'Mateo Silva [DEMO]', adminWeekId, 'Carlos Méndez [DEMO]', 'Saldo inicial de demostración jornada anterior', now).lastInsertRowid);
-  insertMove.run(yesterday, 'hielo_3kg', 'entrada_empleados', 25, 0, 25, 'inventory_entry', e1, adminWeekId, 'Carlos Méndez [DEMO]', '[DEMO] Saldo jornada anterior', now);
-
-  const e2 = Number(insertEntry.run(yesterday, 'paca_24', 18, 0, 18, 'Sofía Morales [DEMO]', adminWeekId, 'Carlos Méndez [DEMO]', 'Saldo inicial de demostración jornada anterior', now).lastInsertRowid);
-  insertMove.run(yesterday, 'paca_24', 'entrada_empleados', 18, 0, 18, 'inventory_entry', e2, adminWeekId, 'Carlos Méndez [DEMO]', '[DEMO] Saldo jornada anterior', now);
-
-  const e3 = Number(insertEntry.run(yesterday, 'bolsa_6l', 40, 0, 40, 'Sofía Morales [DEMO]', adminWeekId, 'Carlos Méndez [DEMO]', 'Saldo inicial de demostración jornada anterior', now).lastInsertRowid);
-  insertMove.run(yesterday, 'bolsa_6l', 'entrada_empleados', 40, 0, 40, 'inventory_entry', e3, adminWeekId, 'Carlos Méndez [DEMO]', '[DEMO] Saldo jornada anterior', now);
-
-  // Yesterday's closed daily closing snapshot so today clearly shows inherited opening stock
-  const yesterdaySnapshot = {
-    businessDate: yesterday,
-    openingBalances: { hielo_3kg: 0, paca_24: 0, bolsa_6l: 0 },
-    closingBalances: { hielo_3kg: 25, paca_24: 18, bolsa_6l: 40 },
-    directSalesTotal: 85000,
-    driversPublicTotal: 112000,
-    driversCompanyTotal: 102000,
-    cashSurplus: 187000,
-    demo: true,
-  };
-  db.prepare(
-    `INSERT INTO daily_closings (business_date, status, snapshot_json, closed_by, closed_by_name, closed_at, notes)
-     VALUES (?, 'cerrado', ?, ?, ?, ?, ?)`
-  ).run(yesterday, JSON.stringify(yesterdaySnapshot), adminWeekId, 'Carlos Méndez [DEMO]', now, '[DEMO] Cierre de jornada anterior');
-
-  // Seed yesterday's materials closing so today's tapas/bandas carry over continuously
-  db.prepare(
-    `INSERT INTO materials_daily (business_date, bandas_previous_employees, bandas_received_from_boss, bandas_delivered_to_employees, bandas_final_available, bandas_used, tapas_previous, tapas_entered, tapas_used, tapas_final, verified_with_employees, notes, recorded_by, recorded_by_name, updated_at)
-     VALUES (?, 50, 200, 100, 90, 60, 180, 100, 60, 220, 'Mateo Silva [DEMO]', '[DEMO] Saldo continuo de tapas y bandas', ?, ?, ?)`
-  ).run(yesterday, adminWeekId, 'Carlos Méndez [DEMO]', now);
-
-  // Today's demo operations: 1 employee entry for hielo_3kg (+30 -> 55), 1 dispatch for Driver 1 (5 botellones, 8 hielo, 3 pacas, 10 bolsas 6L)
-  const eToday = Number(insertEntry.run(today, 'hielo_3kg', 30, 25, 55, 'Sofía Morales [DEMO]', adminWeekId, 'Carlos Méndez [DEMO]', '[DEMO] Entrega de hielo turno mañana', now).lastInsertRowid);
-  insertMove.run(today, 'hielo_3kg', 'entrada_empleados', 30, 25, 55, 'inventory_entry', eToday, adminWeekId, 'Carlos Méndez [DEMO]', '[DEMO] Entrega turno mañana', now);
-
-  const dispRes = db
-    .prepare(
-      `INSERT INTO delivery_dispatches (business_date, driver_id, trip_number, dispatched_at, botellones_out, hielo_out, pacas_out, bolsas_6l_out, recorded_by, recorded_by_name, notes)
-       VALUES (?, ?, 1, ?, 5, 8, 3, 10, ?, ?, ?)`
-    )
-    .run(today, d1, now, adminWeekId, 'Carlos Méndez [DEMO]', '[DEMO] Viaje 1 ruta centro');
-  const dispId = Number(dispRes.lastInsertRowid);
-
-  // Deduct dispatched commercial stock (55->47 hielo, 18->15 pacas, 40->30 bolsa_6l)
-  setStock.run(47, now, 'hielo_3kg');
-  setStock.run(15, now, 'paca_24');
-  setStock.run(30, now, 'bolsa_6l');
-  insertMove.run(today, 'hielo_3kg', 'salida_domiciliario', -8, 55, 47, 'delivery_dispatch', dispId, adminWeekId, 'Carlos Méndez [DEMO]', '[DEMO] Salida Viaje 1 - Andrés Felipe Rojas', now);
-  insertMove.run(today, 'paca_24', 'salida_domiciliario', -3, 18, 15, 'delivery_dispatch', dispId, adminWeekId, 'Carlos Méndez [DEMO]', '[DEMO] Salida Viaje 1 - Andrés Felipe Rojas', now);
-  insertMove.run(today, 'bolsa_6l', 'salida_domiciliario', -10, 40, 30, 'delivery_dispatch', dispId, adminWeekId, 'Carlos Méndez [DEMO]', '[DEMO] Salida Viaje 1 - Andrés Felipe Rojas', now);
-
-  // Also add a second driver dispatch already returned so settlement calculation is visible immediately
-  const disp2Res = db
-    .prepare(
-      `INSERT INTO delivery_dispatches (business_date, driver_id, trip_number, dispatched_at, botellones_out, hielo_out, pacas_out, bolsas_6l_out, recorded_by, recorded_by_name, notes)
-       VALUES (?, ?, 1, ?, 4, 5, 2, 5, ?, ?, ?)`
-    )
-    .run(today, d2, now, adminWeekId, 'Carlos Méndez [DEMO]', '[DEMO] Viaje 1 zona norte');
-  const disp2Id = Number(disp2Res.lastInsertRowid);
-  setStock.run(42, now, 'hielo_3kg');
-  setStock.run(13, now, 'paca_24');
-  setStock.run(25, now, 'bolsa_6l');
-  insertMove.run(today, 'hielo_3kg', 'salida_domiciliario', -5, 47, 42, 'delivery_dispatch', disp2Id, adminWeekId, 'Carlos Méndez [DEMO]', '[DEMO] Salida Viaje 1 - Jhonathan Vargas', now);
-  insertMove.run(today, 'paca_24', 'salida_domiciliario', -2, 15, 13, 'delivery_dispatch', disp2Id, adminWeekId, 'Carlos Méndez [DEMO]', '[DEMO] Salida Viaje 1 - Jhonathan Vargas', now);
-  insertMove.run(today, 'bolsa_6l', 'salida_domiciliario', -5, 30, 25, 'delivery_dispatch', disp2Id, adminWeekId, 'Carlos Méndez [DEMO]', '[DEMO] Salida Viaje 1 - Jhonathan Vargas', now);
-
-  // Return for driver 2: returned 1 hielo unsold, 0 pacas, 1 bolsa 6l unsold, 4 empty botellones
-  db.prepare(
-    `INSERT INTO delivery_returns (dispatch_id, business_date, driver_id, returned_at, botellones_empty_returned, botellones_full_returned, botellones_new_sold, botellones_exchange_sold, hielo_returned, pacas_returned, bolsas_6l_returned, hielo_sold, pacas_sold, bolsas_6l_sold, public_total, company_total, driver_margin, recorded_by, recorded_by_name, notes)
-     VALUES (?, ?, ?, ?, 4, 0, 0, 4, 1, 0, 1, 4, 2, 4, 58000, 54800, 3200, ?, ?, ?)`
-  ).run(disp2Id, today, d2, now, adminWeekId, 'Carlos Méndez [DEMO]', '[DEMO] Retorno Viaje 1 con 1 hielo y 1 bolsa 6L devueltas');
-  setStock.run(43, now, 'hielo_3kg');
-  setStock.run(26, now, 'bolsa_6l');
-  insertMove.run(today, 'hielo_3kg', 'retorno_domiciliario', 1, 42, 43, 'delivery_return', disp2Id, adminWeekId, 'Carlos Méndez [DEMO]', '[DEMO] Retorno no vendido Viaje 1 - Jhonathan Vargas', now);
-  insertMove.run(today, 'bolsa_6l', 'retorno_domiciliario', 1, 25, 26, 'delivery_return', disp2Id, adminWeekId, 'Carlos Méndez [DEMO]', '[DEMO] Retorno no vendido Viaje 1 - Jhonathan Vargas', now);
-
-  // Open today's cash session with $50.000 base
-  db.prepare(`INSERT OR IGNORE INTO cash_sessions (business_date, opening_base, next_day_base, status) VALUES (?, 50000, 50000, 'abierta')`).run(today);
-
-  // Demo advance pending Boss confirmation
-  db.prepare(
-    `INSERT INTO salary_advances (business_date, employee_id, amount, status, recorded_by, recorded_by_name, notes, created_at)
-     VALUES (?, ?, 100000, 'pendiente_confirmacion', ?, ?, '[DEMO] Anticipo quincenal pendiente de confirmación del Jefe', ?)`
-  ).run(today, emp1, adminWeekId, 'Carlos Méndez [DEMO]', now);
-
-  logActivity(db, {
-    userId: jefeUserId,
-    userName: jefeName,
-    userRole: 'jefe',
-    actionType: 'inicializacion_demo',
-    entityType: 'system',
-    summary: 'Sistema inicializado con datos de demostración [DEMO] claramente identificados',
-    businessDate: today,
-  });
 }

@@ -6,6 +6,7 @@ import { BrandLogo } from './BrandLogo';
 
 interface AuthGateProps {
   initialized: boolean;
+  ephemeralDb?: boolean;
   colombiaDate: string;
   connectionError?: string | null;
   onAuthenticated: (user: AuthUser) => void;
@@ -13,6 +14,7 @@ interface AuthGateProps {
 
 export const AuthGate: React.FC<AuthGateProps> = ({
   initialized,
+  ephemeralDb,
   colombiaDate,
   connectionError,
   onAuthenticated,
@@ -121,6 +123,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               {(error || connectionError) && (
                 <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700" role="alert">
                   {error || connectionError}
+                </div>
+              )}
+
+              {ephemeralDb && (
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed">
+                  <strong>Base de datos temporal en Vercel:</strong> configure <span className="font-mono">TURSO_DATABASE_URL</span> y <span className="font-mono">TURSO_AUTH_TOKEN</span> en las variables de entorno de Vercel para que los usuarios y registros no se reinicien al recargar.
                 </div>
               )}
 

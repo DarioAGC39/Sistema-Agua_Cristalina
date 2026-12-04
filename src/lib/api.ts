@@ -22,13 +22,37 @@ import type {
   SupplyRequest,
 } from '../types';
 
-let inMemoryToken: string | null = null;
+const TOKEN_STORAGE_KEY = 'ac_auth_token';
+
+function readStoredToken(): string | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage.getItem(TOKEN_STORAGE_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+let inMemoryToken: string | null = readStoredToken();
 
 export function setAuthToken(token: string | null) {
   inMemoryToken = token;
+  try {
+    if (typeof window !== 'undefined') {
+      if (token) {
+        window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+      } else {
+        window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage access errors in restricted iframes
+  }
 }
 
 export function getAuthToken(): string | null {
+  if (!inMemoryToken) {
+    inMemoryToken = readStoredToken();
+  }
   return inMemoryToken;
 }
 
@@ -61,7 +85,7 @@ async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> 
 export const api = {
   // Auth
   getAuthStatus: () =>
-    apiFetch<{ initialized: boolean; colombiaDate: string; colombiaTime: string }>(
+    apiFetch<{ initialized: boolean; ephemeralDb?: boolean; colombiaDate: string; colombiaTime: string }>(
       '/api/v1/auth/status'
     ),
   setupInitialBoss: (payload: {

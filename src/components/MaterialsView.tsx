@@ -205,58 +205,81 @@ export const MaterialsView: React.FC<MaterialsViewProps> = ({ user, businessDate
                     : 'El empleado recibe bandas de seguridad únicamente del Administrador.'}
                 </p>
               </div>
-              <div>
-                <label className="block text-xs text-slate-600 mb-1">Bandas anteriores en planta (con empleados)</label>
-                <input
-                  type="number"
-                  min={0}
-                  disabled={dayClosed}
-                  value={bandasPrev}
-                  onChange={(e) => setBandasPrev(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums"
-                />
-              </div>
-              {isAdminOrJefe && (
-                <div>
-                  <label className="block text-xs text-slate-600 mb-1">
-                    Paquetes/unidades recibidas del Jefe por el Administrador
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    disabled={dayClosed}
-                    value={bandasRecBoss}
-                    onChange={(e) => setBandasRecBoss(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums"
-                  />
+              {isJefe ? (
+                <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs tabular-nums">
+                  <div className="flex items-center justify-between text-slate-600">
+                    <span>Bandas anteriores (con empleados):</span>
+                    <strong className="text-slate-900 text-sm">{bandasPrev}</strong>
+                  </div>
+                  <div className="flex items-center justify-between text-slate-600">
+                    <span>Recibidas del Jefe por Administrador:</span>
+                    <strong className="text-slate-900 text-sm">{bandasRecBoss}</strong>
+                  </div>
+                  <div className="flex items-center justify-between text-slate-600">
+                    <span>Entregadas por Administrador a empleados:</span>
+                    <strong className="text-slate-900 text-sm">{bandasDelivEmp}</strong>
+                  </div>
+                  <div className="flex items-center justify-between text-slate-600">
+                    <span>Bandas finales disponibles al cierre:</span>
+                    <strong className="text-slate-900 text-sm">{bandasFinal}</strong>
+                  </div>
                 </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-xs text-slate-600 mb-1">Bandas anteriores en planta (con empleados)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={dayClosed}
+                      value={bandasPrev}
+                      onChange={(e) => setBandasPrev(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums"
+                    />
+                  </div>
+                  {isAdminOrJefe && (
+                    <div>
+                      <label className="block text-xs text-slate-600 mb-1">
+                        Paquetes/unidades recibidas del Jefe por el Administrador
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        disabled={dayClosed}
+                        value={bandasRecBoss}
+                        onChange={(e) => setBandasRecBoss(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums"
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label className="block text-xs text-slate-600 mb-1">
+                      {isAdminOrJefe
+                        ? 'Bandas entregadas por el Administrador al empleado hoy'
+                        : 'Bandas recibidas del Administrador hoy'}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={dayClosed}
+                      value={bandasDelivEmp}
+                      onChange={(e) => setBandasDelivEmp(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-600 mb-1">Bandas finales disponibles con empleados al cierre</label>
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={dayClosed}
+                      value={bandasFinal}
+                      onChange={(e) => setBandasFinal(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums"
+                    />
+                  </div>
+                </>
               )}
-              <div>
-                <label className="block text-xs text-slate-600 mb-1">
-                  {isAdminOrJefe
-                    ? 'Bandas entregadas por el Administrador al empleado hoy'
-                    : 'Bandas recibidas del Administrador hoy'}
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  disabled={dayClosed}
-                  value={bandasDelivEmp}
-                  onChange={(e) => setBandasDelivEmp(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-600 mb-1">Bandas finales disponibles con empleados al cierre</label>
-                <input
-                  type="number"
-                  min={0}
-                  disabled={dayClosed}
-                  value={bandasFinal}
-                  onChange={(e) => setBandasFinal(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums"
-                />
-              </div>
               <div className="p-3 bg-[#E3F3FB] border border-[#9CD8F4] rounded-lg flex justify-between text-xs tabular-nums">
                 <span className="text-[#1D2362]">Bandas utilizadas calculadas:</span>
                 <strong className={bandasUsed < 0 ? 'text-red-700' : 'text-[#1D2362]'}>{bandasUsed}</strong>
@@ -322,40 +345,55 @@ export const MaterialsView: React.FC<MaterialsViewProps> = ({ user, businessDate
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Empleados que verificaron al cierre</label>
-              <input
-                type="text"
-                disabled={dayClosed}
-                value={verifiedEmp}
-                onChange={(e) => setVerifiedEmp(e.target.value)}
-                placeholder="Nombres de empleados"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-              />
+          {isJefe ? (
+            <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <span className="text-slate-500">Verificado por empleados: </span>
+                <strong className="text-slate-800">{verifiedEmp || 'Sin registro'}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500">Observaciones: </span>
+                <span className="text-slate-700">{notes || '—'}</span>
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Observaciones</label>
-              <input
-                type="text"
-                disabled={dayClosed}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Novedades de sellado"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-              />
-            </div>
-          </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Empleados que verificaron al cierre</label>
+                  <input
+                    type="text"
+                    disabled={dayClosed}
+                    value={verifiedEmp}
+                    onChange={(e) => setVerifiedEmp(e.target.value)}
+                    placeholder="Nombres de empleados"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Observaciones</label>
+                  <input
+                    type="text"
+                    disabled={dayClosed}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Novedades de sellado"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
 
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={dayClosed || bandasUsed < 0 || (isOperario && tapasFinal < 0)}
-              className="px-5 py-2.5 bg-[#0095D9] hover:bg-[#007BB8] disabled:opacity-50 text-white text-sm font-semibold rounded-lg shadow-sm"
-            >
-              {isOperario ? 'Guardar verificación de tapas y bandas' : 'Guardar control de bandas'}
-            </button>
-          </div>
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={dayClosed || bandasUsed < 0 || (isOperario && tapasFinal < 0)}
+                  className="px-5 py-2.5 bg-[#0095D9] hover:bg-[#007BB8] disabled:opacity-50 text-white text-sm font-semibold rounded-lg shadow-sm"
+                >
+                  {isOperario ? 'Guardar verificación de tapas y bandas' : 'Guardar control de bandas'}
+                </button>
+              </div>
+            </>
+          )}
         </form>
 
         {/* Chemical Statuses */}
@@ -389,22 +427,24 @@ export const MaterialsView: React.FC<MaterialsViewProps> = ({ user, businessDate
                       : 'Agotado'}
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(['disponible', 'por_agotarse', 'agotado'] as const).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => handleChemChange(c.code, st)}
-                      className={`py-1.5 px-2 text-xs font-medium rounded-md border transition-colors ${
-                        c.status === st
-                          ? 'bg-[#CBEBFB] border-[#0095D9] text-[#1D2362] font-semibold'
-                          : 'bg-white border-slate-200 text-slate-600 hover:bg-[#E3F3FB]'
-                      }`}
-                    >
-                      {st === 'disponible' ? 'Disponible' : st === 'por_agotarse' ? 'Por agotarse' : 'Agotado'}
-                    </button>
-                  ))}
-                </div>
+                {!isJefe && (
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(['disponible', 'por_agotarse', 'agotado'] as const).map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => handleChemChange(c.code, st)}
+                        className={`py-1.5 px-2 text-xs font-medium rounded-md border transition-colors ${
+                          c.status === st
+                            ? 'bg-[#CBEBFB] border-[#0095D9] text-[#1D2362] font-semibold'
+                            : 'bg-white border-slate-200 text-slate-600 hover:bg-[#E3F3FB]'
+                        }`}
+                      >
+                        {st === 'disponible' ? 'Disponible' : st === 'por_agotarse' ? 'Por agotarse' : 'Agotado'}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="text-xs text-slate-400 tabular-nums">
                   Actualizado por {c.updatedByName} {c.updatedAt ? `· ${c.updatedAt.slice(0, 16)}` : ''}
                 </div>
@@ -416,6 +456,7 @@ export const MaterialsView: React.FC<MaterialsViewProps> = ({ user, businessDate
 
       {/* Supply / Packaging Replenishment Requests (Section 10.2 & 10.4) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {!isJefe && (
         <form onSubmit={handleCreateSupplyRequest} className="lg:col-span-4 bg-white border border-[#9CD8F4] rounded-xl p-5 space-y-4 h-fit shadow-sm">
           <div className="flex items-center gap-2 pb-2 border-b border-[#DDF1FA]">
             <ClipboardList className="w-4 h-4 text-[#0095D9]" />
@@ -497,8 +538,9 @@ export const MaterialsView: React.FC<MaterialsViewProps> = ({ user, businessDate
             {savingReq ? 'Enviando...' : 'Enviar solicitud de reposición'}
           </button>
         </form>
+        )}
 
-        <div className="lg:col-span-8 bg-white border border-[#9CD8F4] rounded-xl p-5 shadow-sm">
+        <div className={`${isJefe ? 'lg:col-span-12' : 'lg:col-span-8'} bg-white border border-[#9CD8F4] rounded-xl p-5 shadow-sm`}>
           <h3 className="text-base font-semibold text-[#1D2362] mb-3">
             Solicitudes de Empaques y Químicos (Planta → Admin → Jefe)
           </h3>

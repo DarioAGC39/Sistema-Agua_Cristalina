@@ -113,6 +113,10 @@ export const DailyClosingView: React.FC<DailyClosingViewProps> = ({ user, busine
               <Lock className="w-4 h-4" />
               Jornada Cerrada e Inmutable
             </div>
+          ) : user.role === 'jefe' ? (
+            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white/15 border border-white/25 text-xs font-semibold text-white">
+              Jornada Abierta (Cierra el Administrador)
+            </div>
           ) : (
             <button
               onClick={() => setConfirmModal(true)}

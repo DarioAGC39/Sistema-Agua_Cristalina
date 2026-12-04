@@ -1,14 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, PlusCircle, Wallet } from 'lucide-react';
 import { api } from '../lib/api';
-import type { CashSessionSummary } from '../types';
+import type { AuthUser, CashSessionSummary } from '../types';
 import { formatCOP } from '../types';
 
 interface CashRegisterViewProps {
+  user: AuthUser;
   businessDate: string;
 }
 
-export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ businessDate }) => {
+export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ user, businessDate }) => {
+  const isJefe = user.role === 'jefe';
   const [cash, setCash] = useState<(CashSessionSummary & { dayClosed: boolean }) | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -138,7 +140,15 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ businessDate
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* New cash movement */}
+        {/* New cash movement or read-only note for Jefe */}
+        {isJefe ? (
+          <div className="lg:col-span-4 bg-[#E3F3FB] border border-[#9CD8F4] rounded-xl p-5 space-y-2 h-fit">
+            <h3 className="text-sm font-semibold text-[#1D2362]">Caja Diaria (Solo Consulta)</h3>
+            <p className="text-xs text-[#1D2362]/80 leading-relaxed">
+              El Jefe visualiza los ingresos, retiros, anticipos y arqueos diarios; el manejo físico de la caja y su cierre corresponden al Administrador de turno.
+            </p>
+          </div>
+        ) : (
         <form onSubmit={handleAddMovement} className="lg:col-span-4 bg-white border border-[#9CD8F4] rounded-xl p-5 space-y-4 h-fit shadow-sm">
           <div className="flex items-center gap-2 pb-2 border-b border-[#DDF1FA]">
             <PlusCircle className="w-4 h-4 text-[#0095D9]" />
@@ -205,9 +215,54 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ businessDate
             Registrar movimiento
           </button>
         </form>
+        )}
 
         {/* Close Cash Register & Movements Table */}
         <div className="lg:col-span-8 space-y-6">
+          {isJefe ? (
+            <div className="bg-white border border-[#9CD8F4] rounded-xl p-5 space-y-4 shadow-sm">
+              <div className="flex items-center justify-between pb-2 border-b border-[#DDF1FA]">
+                <div className="flex items-center gap-2">
+                  <Wallet className="w-4 h-4 text-[#0095D9]" />
+                  <h3 className="text-base font-semibold text-[#1D2362]">Arqueo y Cierre de Caja ({businessDate})</h3>
+                </div>
+                <span className="text-xs text-[#1D2362]/70">
+                  {cash.status === 'cerrada' ? `Cerrada por ${cash.closedByName}` : 'Caja abierta'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs tabular-nums">
+                <div className="p-3 bg-slate-50 border border-sky-200 rounded-lg">
+                  <div className="text-slate-500">Efectivo contado</div>
+                  <div className="mt-0.5 text-sm font-bold text-slate-900">
+                    {cash.countedCash !== null ? formatCOP(cash.countedCash) : 'Pendiente arqueo'}
+                  </div>
+                </div>
+                <div className="p-3 bg-slate-50 border border-sky-200 rounded-lg">
+                  <div className="text-slate-500">Diferencia vs. esperado</div>
+                  <div
+                    className={`mt-0.5 text-sm font-bold ${
+                      (cash.difference ?? 0) === 0 ? 'text-emerald-700' : 'text-amber-700'
+                    }`}
+                  >
+                    {cash.difference !== null ? formatCOP(cash.difference) : '—'}
+                  </div>
+                </div>
+                <div className="p-3 bg-[#E3F3FB] border border-[#9CD8F4] rounded-lg">
+                  <div className="text-[#1D2362]">Sobrante para la empresa</div>
+                  <div className="mt-0.5 text-sm font-bold text-[#1D2362]">
+                    {cash.surplusToCompany !== null ? formatCOP(cash.surplusToCompany) : 'Pendiente'}
+                  </div>
+                </div>
+              </div>
+
+              {cash.notes && (
+                <div className="text-xs text-slate-600">
+                  Observaciones del arqueo: <strong className="text-slate-800">{cash.notes}</strong>
+                </div>
+              )}
+            </div>
+          ) : (
           <form onSubmit={handleCloseCash} className="bg-white border border-[#9CD8F4] rounded-xl p-5 space-y-4 shadow-sm">
             <div className="flex items-center justify-between pb-2 border-b border-[#DDF1FA]">
               <div className="flex items-center gap-2">
@@ -265,6 +320,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ businessDate
               </button>
             </div>
           </form>
+          )}
 
           <div className="bg-white border border-[#9CD8F4] rounded-xl p-5 shadow-sm">
             <h3 className="text-base font-semibold text-[#1D2362] mb-3">Movimientos de Caja ({businessDate})</h3>
