@@ -47,7 +47,8 @@ async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> 
   try {
     data = text ? JSON.parse(text) : {};
   } catch {
-    data = { error: text || 'Error de respuesta del servidor.' };
+    const cleanText = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    data = { error: cleanText ? cleanText.slice(0, 180) : `Error ${res.status} del servidor.` };
   }
 
   if (!res.ok) {
@@ -60,15 +61,13 @@ async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> 
 export const api = {
   // Auth
   getAuthStatus: () =>
-    apiFetch<{ initialized: boolean; hasDemoData: boolean; colombiaDate: string; colombiaTime: string }>(
+    apiFetch<{ initialized: boolean; colombiaDate: string; colombiaTime: string }>(
       '/api/v1/auth/status'
     ),
   setupInitialBoss: (payload: {
     username: string;
     fullName: string;
     password: string;
-    loadDemoData: boolean;
-    demoAdminPassword?: string;
   }) => apiFetch<{ token: string; user: AuthUser }>('/api/v1/auth/setup', { method: 'POST', body: JSON.stringify(payload) }),
   login: (username: string, password: string) =>
     apiFetch<{ token: string; user: AuthUser }>('/api/v1/auth/login', {

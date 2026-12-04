@@ -1,8 +1,9 @@
 import Database from 'better-sqlite3';
+import os from 'os';
 import path from 'path';
-import type { Product, ProductCode } from '../src/types.ts';
-import { ROLE_DEFAULT_PERMISSIONS } from '../src/types.ts';
-import { hashPassword } from './auth.ts';
+import type { Product, ProductCode } from '../src/types.js';
+import { ROLE_DEFAULT_PERMISSIONS } from '../src/types.js';
+import { hashPassword } from './auth.js';
 
 let dbInstance: Database.Database | null = null;
 
@@ -42,9 +43,12 @@ export function getPreviousColombiaDate(dateStr: string): string {
 export function getDb(): Database.Database {
   if (dbInstance) return dbInstance;
 
-  const dbPath = process.env.DB_PATH || path.resolve(process.cwd(), 'agua_cristalina.db');
+  const defaultDbPath = process.env.VERCEL
+    ? path.join(os.tmpdir(), 'agua_cristalina.db')
+    : path.resolve(process.cwd(), 'agua_cristalina.db');
+  const dbPath = process.env.DB_PATH || defaultDbPath;
   const db = new Database(dbPath);
-  db.pragma('journal_mode = WAL');
+  db.pragma(process.env.VERCEL ? 'journal_mode = DELETE' : 'journal_mode = WAL');
   db.pragma('foreign_keys = ON');
 
   initializeSchema(db);

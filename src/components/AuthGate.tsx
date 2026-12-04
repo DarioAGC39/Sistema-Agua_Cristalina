@@ -6,23 +6,21 @@ import { BrandLogo } from './BrandLogo';
 
 interface AuthGateProps {
   initialized: boolean;
-  hasDemoData: boolean;
   colombiaDate: string;
+  connectionError?: string | null;
   onAuthenticated: (user: AuthUser) => void;
 }
 
 export const AuthGate: React.FC<AuthGateProps> = ({
   initialized,
-  hasDemoData,
   colombiaDate,
+  connectionError,
   onAuthenticated,
 }) => {
   const [username, setUsername] = useState(initialized ? '' : 'jefe');
   const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [loadDemoData, setLoadDemoData] = useState(true);
-  const [demoAdminPassword, setDemoAdminPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,8 +53,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         username,
         fullName,
         password,
-        loadDemoData,
-        demoAdminPassword: demoAdminPassword.trim() ? demoAdminPassword : password,
       });
       setAuthToken(res.token);
       onAuthenticated(res.user);
@@ -122,9 +118,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 </p>
               </div>
 
-              {error && (
+              {(error || connectionError) && (
                 <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700" role="alert">
-                  {error}
+                  {error || connectionError}
                 </div>
               )}
 
@@ -187,35 +183,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-[#E3F3FB] border border-[#9CD8F4] space-y-3">
-                <label className="flex items-start gap-2.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={loadDemoData}
-                    onChange={(e) => setLoadDemoData(e.target.checked)}
-                    className="mt-0.5 rounded border-[#0095D9] text-[#0095D9] focus:ring-[#0095D9]"
-                  />
-                  <span className="text-xs text-[#1D2362] leading-relaxed">
-                    Cargar datos iniciales de demostración identificados como <strong>[DEMO]</strong> (Administradores, Operario de planta, 2 domiciliarios, inventario continuo y viajes de prueba).
-                  </span>
-                </label>
-
-                {loadDemoData && (
-                  <div>
-                    <label className="block text-xs font-medium text-[#1D2362] mb-1">
-                      Contraseña inicial para cuentas demo (<span className="font-mono">admin_semana</span> / <span className="font-mono">admin_domingo</span> / <span className="font-mono">operario_planta</span>)
-                    </label>
-                    <input
-                      type={showPass ? 'text' : 'password'}
-                      value={demoAdminPassword}
-                      onChange={(e) => setDemoAdminPassword(e.target.value)}
-                      placeholder="Opcional: si se omite usa la misma del Jefe"
-                      className="w-full px-3 py-2 text-sm border border-[#9CD8F4] bg-white rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0095D9]"
-                    />
-                  </div>
-                )}
-              </div>
-
               <button
                 type="submit"
                 disabled={loading}
@@ -234,9 +201,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 </p>
               </div>
 
-              {error && (
+              {(error || connectionError) && (
                 <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700" role="alert">
-                  {error}
+                  {error || connectionError}
                 </div>
               )}
 
@@ -286,12 +253,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               >
                 {loading ? 'Verificando...' : 'Ingresar al sistema'}
               </button>
-
-              {hasDemoData && (
-                <div className="p-3 rounded-lg bg-[#E3F3FB] border border-[#9CD8F4] text-xs text-[#1D2362]">
-                  Cuentas demo activas: <span className="font-mono">admin_semana</span>, <span className="font-mono">admin_domingo</span> y <span className="font-mono">operario_planta</span>. El Jefe las administra en Reportes y Auditoría.
-                </div>
-              )}
             </form>
           )}
         </div>

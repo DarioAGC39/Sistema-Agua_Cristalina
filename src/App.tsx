@@ -17,7 +17,7 @@ import type { AuthUser } from './types';
 export default function App() {
   const [statusLoading, setStatusLoading] = useState(true);
   const [initialized, setInitialized] = useState(false);
-  const [hasDemoData, setHasDemoData] = useState(false);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
   const [colombiaDate, setColombiaDate] = useState('');
   const [businessDate, setBusinessDate] = useState('');
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -28,14 +28,19 @@ export default function App() {
       .getAuthStatus()
       .then((res) => {
         setInitialized(res.initialized);
-        setHasDemoData(res.hasDemoData);
+        setConnectionError(null);
         setColombiaDate(res.colombiaDate);
         setBusinessDate(res.colombiaDate);
       })
-      .catch(() => {
+      .catch((err) => {
         const fallbackDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(new Date());
         setColombiaDate(fallbackDate);
         setBusinessDate(fallbackDate);
+        setConnectionError(
+          err instanceof Error
+            ? `No se pudo conectar con la API del servidor: ${err.message}`
+            : 'No se pudo conectar con la API del servidor.'
+        );
       })
       .finally(() => setStatusLoading(false));
   }, []);
@@ -58,10 +63,11 @@ export default function App() {
     return (
       <AuthGate
         initialized={initialized}
-        hasDemoData={hasDemoData}
         colombiaDate={colombiaDate}
+        connectionError={connectionError}
         onAuthenticated={(u) => {
           setInitialized(true);
+          setConnectionError(null);
           setUser(u);
           setActiveSection('dashboard');
         }}

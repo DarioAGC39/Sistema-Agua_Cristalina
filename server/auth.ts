@@ -1,12 +1,34 @@
 import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
-import type { AuthUser, PermissionKey, UserRole } from '../src/types.ts';
-import { getDb } from './db.ts';
+import type { AuthUser, PermissionKey, UserRole } from '../src/types.js';
+import { getDb } from './db.js';
 
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
-    ? process.env.SESSION_SECRET
-    : crypto.randomBytes(32).toString('hex');
+const FALLBACK_EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
+
+function getSessionSecret(): string {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
+    return process.env.SESSION_SECRET;
+  }
+  try {
+    const db = getDb();
+    const row = db
+      .prepare("SELECT value FROM app_config WHERE key = 'session_secret'")
+      .get() as { value: string } | undefined;
+    if (row?.value && row.value.length >= 16) {
+      return row.value;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    db.prepare(
+      "INSERT OR IGNORE INTO app_config (key, value, updated_at) VALUES ('session_secret', ?, datetime('now'))"
+    ).run(generated);
+    const saved = db
+      .prepare("SELECT value FROM app_config WHERE key = 'session_secret'")
+      .get() as { value: string } | undefined;
+    return saved?.value || generated;
+  } catch {
+    return FALLBACK_EPHEMERAL_SECRET;
+  }
+}
 
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 14; // 14 hours shift session
 
@@ -39,7 +61,7 @@ export function createSessionToken(userId: number, role: UserRole): string {
     exp: Date.now() + TOKEN_TTL_MS,
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
   return `${encoded}.${sig}`;
 }
 
@@ -47,7 +69,7 @@ export function verifySessionToken(token: string): TokenPayload | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
-  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+  const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
   const sigBuf = Buffer.from(sig);
   const expBuf = Buffer.from(expectedSig);
   if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
